@@ -175,7 +175,7 @@ def render(rows, out_path, title=None, show_ids=False, attn_pct=99.0, attn_gamma
         ax[0].set_title("Image, GT, click", fontsize=8.5)
         lbl = ROW_LABEL[r["type"]] if r["type"] != prev else ""
         if show_ids:
-            lbl = f"{r['type']} #{r.get('draw', '')}\n{r['instance_id']}\np{r['prompt_id']}"
+            lbl = f"{r['type']} {r.get('protocol', '')} #{r.get('draw', '')}\n{r['instance_id']}\np{r['prompt_id']}"
         ax[0].set_ylabel(lbl, fontsize=8.5, rotation=0, ha="right", va="center", labelpad=6)
         prev = r["type"]
 
@@ -231,6 +231,7 @@ def main():
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--sheet", action="store_true")
     g.add_argument("--pick", nargs="+")
+    ap.add_argument("--protocol", default=None, help="--sheet only: v1 | v2 (default: all)")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--attn_pct", type=float, default=99.0, help="display clip percentile (crop)")
     ap.add_argument("--attn_gamma", type=float, default=0.5, help="display gamma; 1 = linear")
@@ -242,8 +243,9 @@ def main():
     cand = pd.read_csv(os.path.join(os.path.dirname(out_dir), "r6_candidates.csv"))
 
     if args.sheet:
+        sel = cand if args.protocol is None else cand[cand["protocol"] == args.protocol]
         rows = [{"type": r["type"], "instance_id": r["instance_id"], "prompt_id": int(r["prompt_id"]),
-                 "draw": int(r["draw"])} for _, r in cand.iterrows()]
+                 "draw": int(r["draw"]), "protocol": r["protocol"]} for _, r in sel.iterrows()]
     else:
         rows = parse_pick(args.pick)
         want = [("type1", 2), ("type2", 2), ("type3", 1)]
@@ -261,15 +263,18 @@ def main():
 
     if args.sheet:
         for t in ["type1", "type2", "type3"]:
-            sub = [r for r in rows if r["type"] == t]
+          for pv in ["v1", "v2"]:
+            sub = [r for r in rows if r["type"] == t and r["protocol"] == pv]
             if sub:
-                render(sub, os.path.join(out_dir, f"sheet_{t}.png"),
-                       title=f"R6 candidates — {t} (seed {r6.FIG_SEED}, random draw)", show_ids=True,
+                render(sub, os.path.join(out_dir, f"sheet_{t}_{pv}.png"),
+                       title=f"R6 candidates — {t}, protocol {pv} (seed {r6.FIG_SEED}, random draw)", show_ids=True,
                        attn_pct=args.attn_pct, attn_gamma=args.attn_gamma)
     else:
         render(rows, os.path.join(out_dir, "r6_gap_examples.png"), attn_pct=args.attn_pct, attn_gamma=args.attn_gamma)
         with open(os.path.join(out_dir, "r6_figure_rows.json"), "w") as f:
+            proto = {(a, int(b)): c for a, b, c in zip(cand["instance_id"], cand["prompt_id"], cand["protocol"])}
             json.dump([{"type": r["type"], "instance_id": r["instance_id"], "prompt_id": r["prompt_id"],
+                        "protocol": proto.get((r["instance_id"], r["prompt_id"])),
                         **{f"A_{m}": r["out"][m]["A"] for m in r6.LABELS},
                         **{f"hit_{m}": f"{r['out'][m]['n_hit']}/{r['out'][m]['n_remote']}" for m in r6.LABELS}}
                        for r in rows], f, indent=2)

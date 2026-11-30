@@ -41,6 +41,16 @@ FIG_RNG = 20261130
 FIG_HIGH_Q = 0.75            # "high" attention in the figure: >= SAM1 per-prompt Q75
 FIG_LOW_Q = 0.25             # "low" attention in the figure: <= SAM1 per-prompt Q25
 
+# Protocol v2 (Nov 30, after figure v1): A_enrich is computed on the UNION of remote
+# components, so with n_remote = 2 a high value can come from a component that IS
+# recovered while the missed one is not attended (seen in v1 rows 1 and 3). For the
+# types whose message is "high attention, still missed" (1, 2), v2 draws require
+# exactly one remote component, so the attended region is the missed one.
+# Type 3 (low attention) is unaffected and keeps its v1 draw.
+FIG_V2_TYPES = ("type1", "type2")
+FIG_V2_N_REMOTE = 1
+FIG_V2_RNG = 20261131
+
 
 def click_px(point, img_h, img_w):
     """Click rounding / clamping identical to attention.get_remote_component_masks."""

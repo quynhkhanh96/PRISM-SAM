@@ -151,7 +151,22 @@ def candidates(df, thr_hi, thr_lo):
             if r["instance_id"] in used:
                 continue
             used.add(r["instance_id"])
-            out.append({"type": name, "draw": picked, **r.to_dict()})
+            out.append({"type": name, "protocol": "v1", "draw": picked, **r.to_dict()})
+            picked += 1
+            if picked == r6.FIG_N_DRAW:
+                break
+    # protocol v2 (see prismsam/r6.py): appended, v1 draws unchanged
+    rng2 = np.random.default_rng(r6.FIG_V2_RNG)
+    for name in r6.FIG_V2_TYPES:
+        sub = t[types[name] & (t["n_remote"] == r6.FIG_V2_N_REMOTE)].reset_index()
+        pool[f"{name}_v2"] = {"prompts": int(len(sub)), "instances": int(sub["instance_id"].nunique())}
+        sub = sub.iloc[rng2.permutation(len(sub))]
+        picked = 0
+        for _, r in sub.iterrows():
+            if r["instance_id"] in used:
+                continue
+            used.add(r["instance_id"])
+            out.append({"type": name, "protocol": "v2", "draw": picked, **r.to_dict()})
             picked += 1
             if picked == r6.FIG_N_DRAW:
                 break
@@ -272,8 +287,12 @@ def main():
           f"(rng {r6.FIG_RNG}), one prompt per instance, instances distinct across types.", "",
           f"- eligible prompts: {pool['eligible_prompts']}"]
     for k in ["type1", "type2", "type3"]:
-        L.append(f"- {k}: pool {pool[k]['prompts']} prompts / {pool[k]['instances']} instances; "
-                 f"drawn {int((cand['type'] == k).sum()) if len(cand) else 0}")
+        L.append(f"- {k} (v1): pool {pool[k]['prompts']} prompts / {pool[k]['instances']} instances; "
+                 f"drawn {int(((cand['type'] == k) & (cand['protocol'] == 'v1')).sum()) if len(cand) else 0}")
+    for k in r6.FIG_V2_TYPES:
+        L.append(f"- {k} (v2, n_remote = {r6.FIG_V2_N_REMOTE}): pool {pool[k + '_v2']['prompts']} prompts / "
+                 f"{pool[k + '_v2']['instances']} instances; drawn "
+                 f"{int(((cand['type'] == k) & (cand['protocol'] == 'v2')).sum()) if len(cand) else 0}")
     L += ["", "## Consistency checks", ""]
     for c in checks:
         if "note" in c:
