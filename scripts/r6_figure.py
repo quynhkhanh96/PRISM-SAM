@@ -146,7 +146,7 @@ def check(rows, cand):
 
 # ------------------------------------------------------------------ rendering
 
-def render(rows, out_path, title=None, show_ids=False):
+def render(rows, out_path, title=None, show_ids=False, attn_pct=99.0, attn_gamma=0.5):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -181,7 +181,10 @@ def render(rows, out_path, title=None, show_ids=False):
 
         o = r["out"][a_key]
         att = o["attn"][y0:y1, x0:x1]
-        ax[1].imshow(gray, cmap="gray"), ax[1].imshow(att / (att.max() + 1e-12), cmap="inferno", alpha=0.6)
+        # display only: clip at the attn_pct percentile of the crop, then gamma (heavy-tailed maps
+        # are otherwise invisible). A_enrich is computed on the raw 64x64 map, not on this.
+        vis = np.clip(att / (np.percentile(att, attn_pct) + 1e-12), 0, 1) ** attn_gamma
+        ax[1].imshow(gray, cmap="gray"), ax[1].imshow(vis, cmap="inferno", alpha=0.65)
         deco(ax[1])
         who = "SAM1 (= tok0)" if a_key == "sam1" else DISPLAY[a_key]
         ax[1].set_title(f"Attention: {who}", fontsize=8.5)
@@ -229,6 +232,8 @@ def main():
     g.add_argument("--sheet", action="store_true")
     g.add_argument("--pick", nargs="+")
     ap.add_argument("--device", default="cuda")
+    ap.add_argument("--attn_pct", type=float, default=99.0, help="display clip percentile (crop)")
+    ap.add_argument("--attn_gamma", type=float, default=0.5, help="display gamma; 1 = linear")
     args = ap.parse_args()
 
     from prismsam import paths
@@ -259,9 +264,10 @@ def main():
             sub = [r for r in rows if r["type"] == t]
             if sub:
                 render(sub, os.path.join(out_dir, f"sheet_{t}.png"),
-                       title=f"R6 candidates — {t} (seed {r6.FIG_SEED}, random draw)", show_ids=True)
+                       title=f"R6 candidates — {t} (seed {r6.FIG_SEED}, random draw)", show_ids=True,
+                       attn_pct=args.attn_pct, attn_gamma=args.attn_gamma)
     else:
-        render(rows, os.path.join(out_dir, "r6_gap_examples.png"))
+        render(rows, os.path.join(out_dir, "r6_gap_examples.png"), attn_pct=args.attn_pct, attn_gamma=args.attn_gamma)
         with open(os.path.join(out_dir, "r6_figure_rows.json"), "w") as f:
             json.dump([{"type": r["type"], "instance_id": r["instance_id"], "prompt_id": r["prompt_id"],
                         **{f"A_{m}": r["out"][m]["A"] for m in r6.LABELS},
