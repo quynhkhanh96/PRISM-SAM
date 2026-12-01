@@ -10,6 +10,7 @@ code never parses folder names.
 import json
 
 from . import adapt, paths
+from .mining import SUBSETS
 from .variants import VARIANTS, variant_name
 
 TRAIN_DEFAULTS = {
@@ -32,12 +33,18 @@ def fmt_tau(tau):
     return f"{int(round(float(tau) * 100)):03d}"   # 0.35 -> 035
 
 
+# training-instance type (Review 2, C1): mining.SUBSETS; "hard" = main sets,
+# never written to configs.
+
+
 def bench_tag(b):
-    """'035' for the pre-revision criterion (area 0); '050a150' with an area filter.
+    """'035' for the pre-revision criterion (area 0); '050a150' with an area filter;
+    '035-easy' / '035-single' for the C1 data-composition controls (Review 2).
     Used in both the few-shot path (tau{tag}) and the experiment name."""
     tag = fmt_tau(b["tau"])
     area = int(b.get("mine_area", 0))
-    return tag + (f"a{area}" if area else "")
+    subset = b.get("subset", "hard")
+    return tag + (f"a{area}" if area else "") + ("" if subset == "hard" else f"-{subset}")
 
 
 def resolve_config(raw):
@@ -68,6 +75,12 @@ def resolve_config(raw):
     # only stored when non-zero so configs of existing experiments stay identical.
     if int(b.get("mine_area", 0)):
         cfg["benchmark"]["mine_area"] = int(b["mine_area"])
+    # training-instance type (C1). "hard" = main sets; only stored when different.
+    subset = b.get("subset", "hard")
+    if subset not in SUBSETS:
+        raise ValueError(f"benchmark.subset={subset!r} not in {SUBSETS}")
+    if subset != "hard":
+        cfg["benchmark"]["subset"] = subset
 
     cfg["exp_name"] = raw.get("exp_name") or "__".join([
         cfg["data"], variant_name(cfg["adapt"]), f"lr{fmt_lr(t['lr'])}",

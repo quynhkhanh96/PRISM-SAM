@@ -52,3 +52,21 @@ python scripts/r2_table.py                         # -> <results_root>/analysis/
 - `scripts/r2_sanity_tok0.py`: tok0 must reproduce SAM1's TWT bit for bit.
 - `prismsam/r2.py`: experiment list + old S4.2 numbers (regression check).
 - `prismsam/bootstrap.py`: paired hierarchical bootstrap (seeds, then instances).
+## Review 2, C1 — data-composition controls (instance type)
+
+Labels always full instance masks; only the type of training instance changes.
+Same scan as R3/R9 (`scripts/mine_och.py`), same recipe, N=100, seeds 0–4.
+
+| set | bench tag | eligibility | SAM1 (τ 0.35, area 0) |
+|---|---|---|---|
+| (a′) | `tau035-single` | failure mode A (one comp ≥150 px) | correct |
+| (b2) | `tau035-easy` | failure mode C | correct |
+| main | `tau035` | failure mode C | fails (existing) |
+
+```
+python tests/test_mining.py                  # naming + selection rules (CPU)
+python tests/smoke_c1_pipeline.py            # whole pipeline on synthetic data (CPU)
+python scripts/build_fewshot_c1.py --dry_run # checks + analysis/C1/c1_composition.md
+python scripts/build_fewshot_c1.py
+python scripts/run_c1.py --gpus 0,1,2 && python scripts/c1_table.py && python scripts/c1_stats.py
+```

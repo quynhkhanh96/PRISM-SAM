@@ -65,6 +65,39 @@ def main():
     assert bench_tag(a150["benchmark"]) == "025a150"
     print("naming OK:", a0["exp_name"], "|", a150["exp_name"])
 
+    # C1 (Review 2): subset tags; "hard" is the default and never stored
+    hard = resolve_config({**base, "benchmark": {"tau": 0.35, "N": 100, "subset": "hard"}})
+    assert hard["exp_name"] == old["exp_name"] and "subset" not in hard["benchmark"]
+    for sub in ("easy", "single"):
+        c = resolve_config({**base, "benchmark": {"tau": 0.35, "N": 100, "subset": sub}})
+        assert c["exp_name"].endswith(f"tau035-{sub}-N100__steps5000"), c["exp_name"]
+        assert c["benchmark"]["subset"] == sub and bench_tag(c["benchmark"]) == f"035-{sub}"
+    try:
+        resolve_config({**base, "benchmark": {"tau": 0.35, "N": 100, "subset": "random"}})
+        raise AssertionError("unknown subset accepted")
+    except ValueError:
+        pass
+
+    # C1 selection: the three subsets partition {mode A or C} x {SAM1 verdict} correctly
+    def rec(mode, comps):          # comps: [(area, iou_p0)]
+        return {"failure_mode": mode, "n_pred_comps": {"0": 1, "150": 1},
+                "comps": [{"area": a, "iou_p0": i, "iou_p150": i} for a, i in comps]}
+    cases = {  # (record, expected subset or None)
+        "C fail": (rec("C", [(500, 0.9), (300, 0.1)]), "hard"),
+        "C ok": (rec("C", [(500, 0.9), (300, 0.6)]), "easy"),
+        "C tiny miss": (rec("C", [(500, 0.9), (300, 0.6), (40, 0.0)]), "hard"),   # area 0 criterion
+        "A ok": (rec("A", [(900, 0.8)]), "single"),
+        "A ok + small piece": (rec("A", [(900, 0.8), (60, 0.5)]), "single"),
+        "A fail": (rec("A", [(900, 0.2)]), None),
+        "A small missed": (rec("A", [(900, 0.8), (60, 0.0)]), None),
+    }
+    for name, (r, want) in cases.items():
+        got = [s for s in mining.SUBSETS if mining.is_selected_subset(r, 0.35, 0, s)]
+        assert got == ([want] if want else []), (name, got, want)
+        assert mining.is_selected_subset(r, 0.35, 0, "hard") == mining.is_selected(r, 0.35, 0)
+    assert mining.n_components(cases["A ok + small piece"][0]) == 1
+    print("C1 naming + subset selection OK")
+
 
 if __name__ == "__main__":
     main()

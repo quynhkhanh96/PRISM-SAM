@@ -153,9 +153,10 @@ def holm(pvals):
     return adj
 
 
-def analyse(family_name, family, methods, metrics, comparisons, n_boot, rng):
+def analyse(family_name, family, methods, metrics, comparisons, n_boot, rng,
+            main=f"N={N_REUSED}", zs="SAM1"):
+    """main / zs: method labels defining the unit of '% of main gain' (reused by c1_stats.py)."""
     point, reps, per_seed = bootstrap(family, methods, metrics, n_boot, rng)
-    zs, main = "SAM1", f"N={N_REUSED}"
     sign = np.array([1.0 if hi else -1.0 for _, _, _, hi, _ in metrics])
     gain = sign * (point[main] - point[zs])                  # main gain over SAM1 (> 0 expected)
 

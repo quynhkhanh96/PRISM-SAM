@@ -190,3 +190,40 @@ def is_selected(rec, tau, area):
 def missed_components(rec, tau, area):
     """GT components (under the area filter) not recovered at tau."""
     return [c for c in rec["comps"] if c["area"] >= area and c[f"iou_p{area}"] < tau]
+
+
+# =========================================================================
+# Section 3 -- data-composition controls (TMLR Review 2, C1; agreed Dec 1)
+# =========================================================================
+# Labels are always the full instance mask; only the TYPE of training instance
+# changes. Same scan, same seeded visiting order, first-N prefix as the main sets.
+#
+#   hard    main sets: failure mode C AND SAM1 fails  (= is_selected)
+#   easy    (b2) failure mode C AND SAM1 correct      -> label joins disconnected
+#           pieces, but SAM1 already gets them from one click
+#   single  (a') failure mode A AND SAM1 correct      -> exactly one GT component
+#           >= 150 px (extra components < 150 px may exist; reported, not removed)
+#
+# "SAM1 correct" = NOT is_hard under the same (tau, area) as the main criterion,
+# so (b2) is exactly the complement of the main set inside the same eligible pool
+# (mode C), and (a') and (b2) are both "cases SAM1 handles".
+#
+# Note (verbatim classify_failure_mode): an instance with NO component >= 150 px
+# is classified "C", not "A". Such instances are eligible exactly as in the main
+# sets; build_fewshot_c1.py counts them (n_components(rec, 150) < 2) per set.
+
+SUBSETS = ("hard", "easy", "single")
+
+
+def n_components(rec, min_area=FAILURE_MODE_MIN_AREA):
+    return sum(1 for c in rec["comps"] if c["area"] >= min_area)
+
+
+def is_selected_subset(rec, tau, area, subset="hard"):
+    if subset == "hard":
+        return is_selected(rec, tau, area)
+    if subset == "easy":
+        return rec["failure_mode"] == "C" and not is_hard(rec, tau, area)
+    if subset == "single":
+        return rec["failure_mode"] == "A" and not is_hard(rec, tau, area)
+    raise ValueError(f"unknown subset {subset!r} (have {SUBSETS})")
