@@ -134,3 +134,112 @@ class OvisIndex:
     def image_rel_path(self, ann_id, frame_idx):
         a = self.anns[ann_id]
         return self.videos[a["video_id"]]["file_names"][frame_idx]
+
+# =========================================================================
+# Section 3 -- training / test adapters (tok0 on OVIS, Dec 2026)
+# Behaviour copied from the pre-revision EDA-OVIS code:
+#   OVISPromptDataset  <- ovis_data.OVISPromptDataset (merged train+valid ids)
+#   OvisTestIndex      <- test_ovis.py / test_sam_ovis.py (raw TEST-split ids,
+#                         image paths NOT split-prefixed -> <ovis_root>/test/...)
+# =========================================================================
+
+from torch.utils.data import Dataset  # noqa: E402
+
+from ..utils import read_image  # noqa: E402
+
+CHOSEN = ["Dog", "Horse", "Cat", "Turtle", "Vehical"]     # "Vehical": typo kept from OVIS
+TEST_ANN = "annotations_test_withgt.json"
+DATA_PREFIX = "ovis-"
+
+
+def data_name(category):
+    """'Dog' -> 'ovis-dog' (the `data` field of configs and experiment names)."""
+    if category not in CHOSEN:
+        raise ValueError(f"{category!r} not in {CHOSEN}")
+    return DATA_PREFIX + category.lower()
+
+
+def category_of(data):
+    """'ovis-dog' -> 'Dog'."""
+    if not is_ovis(data):
+        raise ValueError(f"{data!r} is not an OVIS data name")
+    by_lower = {c.lower(): c for c in CHOSEN}
+    key = data[len(DATA_PREFIX):]
+    if key not in by_lower:
+        raise ValueError(f"unknown OVIS category in {data!r}; expected one of {CHOSEN}")
+    return by_lower[key]
+
+
+def is_ovis(data):
+    return isinstance(data, str) and data.startswith(DATA_PREFIX)
+
+
+class OVISPromptDataset(Dataset):
+    """Same behaviour as the pre-revision ovis_data.OVISPromptDataset: few-shot
+    records (video_id, ann_id, frame_idx, image_path, ...) resolved against the
+    MERGED train+valid annotations (ids namespaced by merge_ovis_splits)."""
+
+    def __init__(self, ovis_root, fewshot_path, num_shots=100, num_prompts=3,
+                 augment=None, device="cuda", merged=None):
+        self.ovis_root = ovis_root
+        self.num_prompts = num_prompts
+        self.augment = augment
+        self.device = device
+        with open(fewshot_path, "r") as f:
+            self.records = json.load(f)[:num_shots]
+        if len(self.records) < num_shots:
+            raise ValueError(f"{fewshot_path} has {len(self.records)} records < num_shots={num_shots}")
+        merged = merged if merged is not None else load_merged(ovis_root)
+        self.ann_lookup = {a["id"]: a for a in merged["annotations"]}
+        self.video_lookup = {v["id"]: v for v in merged["videos"]}
+
+    def __len__(self):
+        return len(self.records)
+
+    def __getitem__(self, index):
+        rec = self.records[index]
+        ann = self.ann_lookup[rec["ann_id"]]
+        video = self.video_lookup[rec["video_id"]]
+        sample = {
+            "image": read_image(os.path.join(self.ovis_root, rec["image_path"])),
+            "gt_mask": decode_rle(ann["segmentations"][rec["frame_idx"]],
+                                  video["height"], video["width"]),
+            "K": self.num_prompts,
+            "device": self.device,
+        }
+        if self.augment is not None:
+            sample = self.augment(sample)
+        return sample
+
+
+class OvisTestIndex:
+    """Evaluation side, test split only (never merged)."""
+
+    def __init__(self, ovis_root, category):
+        self.ovis_root = ovis_root
+        self.category = category
+        with open(os.path.join(ovis_root, TEST_ANN)) as f:
+            data = json.load(f)
+        self.videos = {v["id"]: v for v in data["videos"]}
+        self.anns = {a["id"]: a for a in data["annotations"]}
+        names = {c["id"]: c["name"] for c in data["categories"]}
+        ids = [cid for cid, n in names.items() if n == category]
+        if len(ids) != 1:
+            raise ValueError(f"category {category!r} not found in {TEST_ANN}")
+        self.category_id = ids[0]
+
+    def image_path(self, rec):
+        return os.path.join(self.ovis_root, "test", rec["image_path"])
+
+    def gt_mask(self, rec):
+        a = self.anns[rec["ann_id"]]
+        if a["video_id"] != rec["video_id"] or a["category_id"] != self.category_id:
+            raise ValueError(f"record {self.instance_id(rec)} does not match the test "
+                             f"annotations (video / category)")
+        v = self.videos[rec["video_id"]]
+        return decode_rle(a["segmentations"][rec["frame_idx"]], v["height"], v["width"])
+
+    @staticmethod
+    def instance_id(rec):
+        """Shared pairing key (test-split raw ids): 'ovis:{video_id}:{ann_id}:{frame_idx}'."""
+        return f"ovis:{rec['video_id']}:{rec['ann_id']}:{rec['frame_idx']}"

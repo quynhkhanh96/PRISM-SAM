@@ -1,5 +1,5 @@
 """
-Train one variant for one seed (OCHuman, SAM1).
+Train one variant for one seed (SAM1; data = och or ovis-{category}).
 
     python scripts/train.py --config configs/och_twt-lora.yaml --seed 0
 
@@ -45,7 +45,7 @@ from tqdm import tqdm  # noqa: E402
 
 from prismsam import adapt, paths  # noqa: E402
 from prismsam.augment import SegmentationAugmentor, collate_fn  # noqa: E402
-from prismsam.datasets import och  # noqa: E402
+from prismsam.datasets import train_dataset  # noqa: E402
 from prismsam.losses import SAMMultimaskLoss  # noqa: E402
 from prismsam.models import build_model, save_trainable  # noqa: E402
 from prismsam.config import resolve_config, fewshot_path  # noqa: E402
@@ -90,8 +90,6 @@ def main():
 
     with open(args.config) as f:
         cfg = resolve_config(yaml.safe_load(f))
-    if cfg["data"] != "och":
-        raise NotImplementedError("only data='och' is wired in this script")
     t = cfg["train"]
 
     exp_dir = os.path.join(paths.get("results_root"), "results", cfg["exp_name"])
@@ -133,10 +131,9 @@ def main():
 
     # --- data ---
     fs_path = fewshot_path(cfg, args.seed)
-    ds = och.OCHumanPromptDataset(
-        ochuman_root=paths.get("ochuman_root"), fewshot_path=fs_path,
-        num_shots=cfg["benchmark"]["N"], num_prompts=t["K"],
-        augment=SegmentationAugmentor(target_size=1024), device=args.device)
+    ds = train_dataset(cfg["data"], fewshot_path=fs_path, num_shots=cfg["benchmark"]["N"],
+                       num_prompts=t["K"], augment=SegmentationAugmentor(target_size=1024),
+                       device=args.device)
     loader = DataLoader(ds, batch_size=t["batch_instances"], collate_fn=collate_fn, shuffle=True)
     steps_per_epoch = len(loader)
     epochs = t["total_steps"] / steps_per_epoch

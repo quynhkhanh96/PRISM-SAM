@@ -36,6 +36,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--instances", required=True)
     ap.add_argument("--legacy_log", required=True)
+    ap.add_argument("--tol_discrete", default=str(TOL_DISCRETE),
+                    help="tolerance for RPR / FragmentIoU, or 'per_instance': 1/InstanceCount "
+                         "(= two component flips on 2-component instances; for the small OVIS "
+                         "eval sets, 57-110 instances, where one flip already moves RPR by ~5e-3)")
     args = ap.parse_args()
 
     inst = pd.read_parquet(args.instances)
@@ -44,6 +48,8 @@ def main():
         sys.exit(1)
     new = aggregate_pr(inst)
     old = parse_legacy_log(args.legacy_log)
+    tol_discrete = (max(TOL_DISCRETE, 1.0 / len(inst)) if args.tol_discrete == "per_instance"
+                    else float(args.tol_discrete))
 
     ok = True
     print(f"{'metric':28s} {'legacy':>10s} {'new':>10s} {'|diff|':>10s}")
@@ -54,7 +60,7 @@ def main():
         v_new = new[k]
         d = abs(v_new - v_old)
         exact = k.endswith("Count")
-        tol = TOL_DISCRETE if k.startswith(DISCRETE) else TOL
+        tol = tol_discrete if k.startswith(DISCRETE) else TOL
         good = (d == 0) if exact else (d <= tol)
         ok &= good
         tag = "OK" if good else "FAIL"

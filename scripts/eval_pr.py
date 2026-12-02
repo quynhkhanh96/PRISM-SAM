@@ -1,5 +1,8 @@
 """
-Prompt-robustness (PR) evaluation on OCHuman, with per-instance output.
+Prompt-robustness (PR) evaluation (OCHuman or OVIS), with per-instance output.
+
+Dataset: config field `data` of --exp_dir (och | ovis-{category}); zero-shot and
+legacy runs take --data (default och). Output bench name: {data}-test_s{test_seed}.
 
 Three ways to specify the model (exactly one):
 
@@ -38,7 +41,7 @@ from tqdm import tqdm  # noqa: E402
 
 from prismsam import paths  # noqa: E402
 from prismsam.config import test_path  # noqa: E402
-from prismsam.datasets import och  # noqa: E402
+from prismsam.datasets import TestAdapter  # noqa: E402
 from prismsam.metrics import pr_instance_values  # noqa: E402
 from prismsam.models import build_model, load_finetuned, legacy_adapt_cfg  # noqa: E402
 from prismsam.records import PRWriter  # noqa: E402
@@ -73,11 +76,13 @@ def get_args():
     src.add_argument("--exp_dir")
     src.add_argument("--legacy_ckpt")
     src.add_argument("--zs", choices=["sam1"])
+    p.add_argument("--data", default=None,
+                   help="och | ovis-{category}; default: config 'data' (trained runs), else och")
     p.add_argument("--train_seed", type=int, default=-1)
     p.add_argument("--test_file", default=None,
-                   help="default: <results_root>/benchmarks/och/test/test_s{test_seed}.json")
+                   help="default: <results_root>/benchmarks/{data}/test/test_s{test_seed}.json")
     p.add_argument("--test_seed", type=int, required=True)
-    p.add_argument("--bench", default=None, help="default: och-test_s{test_seed}")
+    p.add_argument("--bench", default=None, help="default: {data}-test_s{test_seed}")
     p.add_argument("--out_dir", default=None)
     p.add_argument("--method", default=None)
     p.add_argument("--model_type", default="vit_l")
@@ -121,12 +126,24 @@ def resolve(args):
     return cfg, None, args.method, args.out_dir
 
 
+def resolve_data(args, cfg):
+    """Trained runs are evaluated on their own training dataset; zero-shot / legacy
+    runs on --data (default och)."""
+    cfg_data = cfg.get("data")
+    if cfg.get("adapt") is not None and args.exp_dir:
+        if args.data and args.data != cfg_data:
+            raise ValueError(f"--data {args.data} differs from the run's training data {cfg_data}")
+        return cfg_data
+    return args.data or "och"
+
+
 def main():
     args = get_args()
     cfg, ckpt, method, out_dir = resolve(args)
+    data = resolve_data(args, cfg)
     if args.test_file is None:
-        args.test_file = test_path(och.DATASET, args.test_seed)
-    bench = args.bench or f"och-test_s{args.test_seed}"
+        args.test_file = test_path(data, args.test_seed)
+    bench = args.bench or f"{data}-test_s{args.test_seed}"
 
     model = build_model(cfg, sam_checkpoint=paths.sam1_checkpoint(cfg.get("model_type", "vit_l")))
     ckpt_kind = load_finetuned(model, ckpt) if ckpt else "zero-shot"
@@ -134,17 +151,16 @@ def main():
     predictor = SamPredictor(model)
     print(f"[eval_pr] method={method} ckpt={ckpt} ({ckpt_kind}) bench={bench}")
 
-    root = paths.get("ochuman_root")
-    index = och.OchumanIndex.from_root(root)
-    records = och.load_records(args.test_file)
+    ad = TestAdapter(data)
+    records = ad.load_records(args.test_file)
     if args.limit:
         records = records[:args.limit]
 
-    writer = PRWriter(method, args.train_seed, args.test_seed, och.DATASET, och.CATEGORY)
+    writer = PRWriter(method, args.train_seed, args.test_seed, ad.dataset, ad.category)
     with torch.no_grad():
         for rec in tqdm(records):
-            predictor.set_image(read_image(och.image_path(root, rec)))
-            gt = och.gt_mask(rec)
+            predictor.set_image(read_image(ad.image_path(rec)))
+            gt = ad.gt_mask(rec)
             preds_pp = []
             for point in rec["points"]:
                 masks, _, _ = predictor.predict(point_coords=np.array([point]),
@@ -153,9 +169,9 @@ def main():
             inst, prompts = pr_instance_values(
                 gt, preds_pp, tau_remote=TAU_REMOTE, min_component_area=MIN_COMPONENT_AREA,
                 occlusion_min_components=OCCLUSION_MIN_COMPONENTS)
-            writer.add(index.instance_id(rec), inst, prompts)
+            writer.add(ad.instance_id(rec), inst, prompts)
 
-    meta = {"config": cfg, "ckpt": ckpt, "ckpt_kind": ckpt_kind,
+    meta = {"config": cfg, "data": data, "ckpt": ckpt, "ckpt_kind": ckpt_kind,
             "test_file": os.path.abspath(args.test_file), "test_file_md5": md5(args.test_file),
             "git": git_hash(), "tau_remote": TAU_REMOTE,
             "min_component_area": MIN_COMPONENT_AREA,

@@ -70,3 +70,28 @@ python scripts/build_fewshot_c1.py --dry_run # checks + analysis/C1/c1_compositi
 python scripts/build_fewshot_c1.py
 python scripts/run_c1.py --gpus 0,1,2 && python scripts/c1_table.py && python scripts/c1_stats.py
 ```
+
+## tok0 on OVIS — does "readout alone suffices" hold beyond OCHuman? (Dec 2026)
+
+OVIS data = `data: ovis-{category}` (`ovis-dog`, `ovis-horse`, `ovis-cat`, `ovis-turtle`,
+`ovis-vehical`); dataset code in `prismsam/datasets/ovis.py` (Section 3) behind the dispatch in
+`prismsam/datasets/__init__.py`. `local_paths.yaml` needs three more keys:
+
+```
+ovis_root: /data/khanhdtq/ovis_data                  # annotations_*.json, train/, valid/, test/
+legacy_ovis_code_dir: /path/to/EDA-OVIS              # few-shot json, ovis_eval_sets_test/, ovis_aggregated_results.json
+legacy_ovis_results_dir: /data/khanhdtq/PRISM-SAM    # OVIS_fss-v1.0_... (PRISM-SAM ckpts) + OVIS_{cat}_.../sam1 logs
+```
+
+```
+python tests/smoke_ovis_pipeline.py                  # CPU, synthetic data, ~25 min
+python scripts/batch0_ovis.py --dry_run
+python scripts/batch0_ovis.py --gpus 0,1,2           # benchmarks + SAM1 / PRISM-SAM per-instance dumps, regression
+python scripts/run_ovis_tok0.py --dry_run
+python scripts/run_ovis_tok0.py --gpus 0,1,2         # 25 trainings + PR, then tok0 sanity (seed 0, 5 categories)
+python scripts/ovis_tok0_table.py                    # -> analysis/tok0_ovis/tok0_ovis.md
+```
+
+Recipe: OCHuman tok0 recipe, not re-tuned (lr from `analysis/R1/lr_sweep_s10.json`, 5000 steps,
+K=3), PRISM-SAM's OVIS training sets (τ 0.5, 150 px) and test files. Reading rule fixed before
+the runs: `scripts/ovis_tok0_table.py` docstring.

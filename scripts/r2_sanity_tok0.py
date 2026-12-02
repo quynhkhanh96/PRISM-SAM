@@ -28,8 +28,11 @@ one prompt (else CONTROL_FAIL: the readout checkpoint is probably not loaded).
 
     python scripts/r2_sanity_tok0.py                       # seeds 0-4, all instances
     python scripts/r2_sanity_tok0.py --seeds 0 --limit 50  # quick look
+    python scripts/r2_sanity_tok0.py --exp_dir <results>/ovis-dog__nontwt-full__tok0__... --seeds 0
+                                    # OVIS: dataset taken from the run's config.json
 
-Outputs (<results_root>/analysis/R2/sanity_tok0/):
+Outputs (<results_root>/analysis/R2/sanity_tok0/ for OCHuman,
+         <results_root>/analysis/R2/sanity_tok0_{data}/ otherwise):
     s{s}.static.json       per-key result of check 1
     s{s}.runtime.parquet   one row per (instance, prompt, tensor):
                            instance_id, prompt_id (-1 = per-image tensor),
@@ -52,7 +55,7 @@ from tqdm import tqdm  # noqa: E402
 
 from prismsam import paths  # noqa: E402
 from prismsam.config import resolve_config, test_path  # noqa: E402
-from prismsam.datasets import och  # noqa: E402
+from prismsam.datasets import TestAdapter  # noqa: E402
 from prismsam.models import build_model, load_finetuned  # noqa: E402
 from prismsam.utils import read_image  # noqa: E402
 from segment_anything.modeling.transformer import Attention  # noqa: E402
@@ -143,12 +146,12 @@ def static_check(m_tok0, m_sam):
                 "n_readout_keys": sum(r["allowed_to_differ"] for r in rows), "rows": rows}
 
 
-def runtime_check(pred_tok0, pred_sam, probe_tok0, probe_sam, records, index, root):
+def runtime_check(pred_tok0, pred_sam, probe_tok0, probe_sam, records, ad):
     rows = []
     with torch.no_grad():
         for rec in tqdm(records):
-            iid = index.instance_id(rec)
-            img = read_image(och.image_path(root, rec))
+            iid = ad.instance_id(rec)
+            img = read_image(ad.image_path(rec))
             pred_tok0.set_image(img)
             pred_sam.set_image(img)
             eq, d, n = compare(pred_tok0.features, pred_sam.features)
@@ -212,23 +215,24 @@ def main():
 
     R = paths.get("results_root")
     exp_dir = args.exp_dir or default_exp_dir(R)
-    out_dir = args.out_dir or os.path.join(R, "analysis", "R2", "sanity_tok0")
-    os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(exp_dir, "config.json")) as f:
         cfg = json.load(f)
+    data = cfg.get("data", "och")
+    out_dir = args.out_dir or os.path.join(
+        R, "analysis", "R2", "sanity_tok0" if data == "och" else f"sanity_tok0_{data}")
+    os.makedirs(out_dir, exist_ok=True)
     if cfg["adapt"].get("site") != "nontwt" or cfg["adapt"].get("tok"):
         sys.exit(f"{exp_dir} is not a nontwt tok0 experiment: adapt={cfg['adapt']}")
     sam_ckpt = paths.sam1_checkpoint(cfg.get("model_type", "vit_l"))
     zs_cfg = {"backbone": "sam1", "model_type": cfg.get("model_type", "vit_l"), "adapt": None}
 
-    root = paths.get("ochuman_root")
-    index = och.OchumanIndex.from_root(root)
+    ad = TestAdapter(data)
 
     m_sam = build_model(zs_cfg, sam_checkpoint=sam_ckpt).to(args.device).eval()
     pred_sam = SamPredictor(m_sam)
     probe_sam = TWTProbe(m_sam)
 
-    summary = {"exp_dir": exp_dir, "limit": args.limit, "seeds": {}}
+    summary = {"exp_dir": exp_dir, "data": data, "limit": args.limit, "seeds": {}}
     for s in [int(x) for x in args.seeds.split(",")]:
         ckpt = os.path.join(exp_dir, f"s{s}", "ckpt", "final.pth")
         m_tok0 = build_model(cfg, sam_checkpoint=sam_ckpt)
@@ -242,11 +246,11 @@ def main():
               f"(readout keys changed {st['n_readout_changed']}/{st['n_readout_keys']}, "
               f"unexpected diffs {st['unexpected_diffs'][:5]})")
 
-        records = och.load_records(test_path(och.DATASET, s))
+        records = ad.load_records(test_path(data, s))
         if args.limit:
             records = records[:args.limit]
         df = runtime_check(SamPredictor(m_tok0), pred_sam, TWTProbe(m_tok0), probe_sam,
-                           records, index, root)
+                           records, ad)
         df.insert(0, "train_seed", s)
         df.to_parquet(os.path.join(out_dir, f"s{s}.runtime.parquet"), index=False)
         v, info = verdict(df, args.atol)
