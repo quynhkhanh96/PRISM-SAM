@@ -17,6 +17,8 @@ per-instance results for existing runs. Pair them with a config produced by
 `legacy_adapt_cfg`.
 """
 
+import os
+
 import torch
 
 from . import adapt as _adapt
@@ -96,8 +98,38 @@ def save_trainable(model, path, extra=None):
                 "extra": extra or {}}, path)
 
 
+LINK_SUFFIX = ".link"
+
+
+def resolve_ckpt(path):
+    """<run>/sN/ckpt/final.pth, or the pointer file final.pth.link (one line: absolute path of
+    the real checkpoint) written by the batch0 scripts where symlinks are not supported
+    (exFAT / NTFS external drives)."""
+    if os.path.exists(path):
+        return path
+    if os.path.exists(path + LINK_SUFFIX):
+        with open(path + LINK_SUFFIX) as f:
+            target = f.read().strip()
+        if not os.path.exists(target):
+            raise FileNotFoundError(f"{path + LINK_SUFFIX} points to a missing file: {target}")
+        return target
+    raise FileNotFoundError(path)
+
+
+def link_ckpt(target, link):
+    """Symlink link -> target; if the filesystem refuses symlinks, write link + '.link'."""
+    if os.path.lexists(link) or os.path.exists(link + LINK_SUFFIX):
+        return
+    os.makedirs(os.path.dirname(link), exist_ok=True)
+    try:
+        os.symlink(target, link)
+    except OSError:
+        with open(link + LINK_SUFFIX, "w") as f:
+            f.write(os.path.abspath(target) + "\n")
+
+
 def load_finetuned(model, path, map_location="cpu"):
-    obj = torch.load(path, map_location=map_location)
+    obj = torch.load(resolve_ckpt(path), map_location=map_location)
     if isinstance(obj, dict) and obj.get("format") == "prismsam-trainable-v1":
         sd = obj["state_dict"]
         expected = {n for n, p in model.named_parameters() if p.requires_grad}

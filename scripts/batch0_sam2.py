@@ -22,6 +22,7 @@ Steps (idempotent, like batch0_och.py / batch0_ovis.py):
   1. register  results/zs__sam2.1-l/config.json  (backbone sam2.1, adapt null; OCHuman and
                OVIS results of SAM2.1-L live in this one folder, as for zs__sam1)
                results/<PRISM_SAM2>/config.json + s{s}/ckpt/final.pth -> symlink to the old final.pth
+               (or s{s}/ckpt/final.pth.link, a one-line pointer file, on drives without symlinks)
   2. evaluate  eval_pr.py: SAM2.1-L on OCHuman s0-4 and OVIS 5 categories x s0-4;
                PRISM-SAM2 on OCHuman s0-4; eval_ce.py: SAM2.1-L on OCHuman (deterministic, s0)
   3. regress   PRISM-SAM2 PR  -> tests/test_regression_och.py vs eval_logs_seed{s}.txt
@@ -56,7 +57,7 @@ from batch0_ovis import ref_log_from_json  # noqa: E402
 from prismsam import paths  # noqa: E402
 from prismsam.config import resolve_config  # noqa: E402
 from prismsam.datasets import ovis  # noqa: E402
-from prismsam.models import legacy_adapt_cfg  # noqa: E402
+from prismsam.models import legacy_adapt_cfg, link_ckpt  # noqa: E402
 
 SEEDS = [0, 1, 2, 3, 4]
 ZS = "zs__sam2.1-l"
@@ -146,10 +147,8 @@ def main():
             fs = opt("legacy_sam2_fewshot_dir")
             for s in present:
                 old = f"{L2}/{OLD_PRISM2.format(seed=s)}"
-                link = os.path.join(exp_dir, f"s{s}", "ckpt", "final.pth")
-                if not os.path.lexists(link) and not dry:
-                    os.makedirs(os.path.dirname(link), exist_ok=True)
-                    os.symlink(f"{old}/final.pth", link)
+                if not dry:                  # symlink, or final.pth.link where symlinks are refused
+                    link_ckpt(f"{old}/final.pth", os.path.join(exp_dir, f"s{s}", "ckpt", "final.pth"))
                 if fs:
                     print(f"  s{s} few-shot: " + copy_checked(
                         f"{fs}/ochuman_few-shot_sam2_seed{s}.json",
