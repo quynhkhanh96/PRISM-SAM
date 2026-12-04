@@ -1,15 +1,15 @@
 """
 tok0 on OVIS — table, paired hierarchical bootstrap and pre-registered reading.
 
-    python scripts/ovis_tok0_table.py [--n_boot 2000]
+    python scripts/ovis_tok0_table.py [--n_boot 10000] [--mode crossed|nested]
     -> <results_root>/analysis/tok0_ovis/{tok0_ovis.md, tok0_ovis.json, tok0_ovis_per_seed.csv}
 
 Methods per category: SAM1 zero-shot, PRISM-SAM (pre-revision OVIS checkpoints, re-dumped by
 batch0_ovis.py), tok0 (run_ovis_tok0.py). Pairing: train seed s evaluated on test seed s; SAM1 on
 test seed s (same instances, same prompts).
 
-Statistics = the R7 implementation of scripts/r9_stats.py (resample seeds, then instances; shared
-replicates across methods; 95 % percentile CI; two-sided bootstrap p). Holm is applied over the
+Statistics = the shared R7 engine (prismsam/r7.py via scripts/r9_stats.py, agreed Dec 4): crossed
+bootstrap + seed-level paired t, union CI, p = max (--mode nested = pre-Dec-4 numbers). Holm is applied over the
 WHOLE OVIS table (all categories x comparisons x PR metrics); the per-category Holm is also stored.
 '% gain' = Δ in units of PRISM-SAM's gain over SAM1 in that category (positive = first method
 better; VarIoU/P: lower is better). Where PRISM-SAM's own gain is not significant the ratio is
@@ -45,6 +45,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import r9_stats as S  # noqa: E402  (shared R7 implementation)
+from prismsam import r7 as R7  # noqa: E402
 from batch0_ovis import prism_exp_name  # noqa: E402
 from run_ovis_tok0 import exp_name as tok0_exp_name, selected_lr  # noqa: E402
 from prismsam import paths  # noqa: E402
@@ -101,7 +102,8 @@ def verdict(rows, cat, metric):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--n_boot", type=int, default=2000)
+    ap.add_argument("--n_boot", type=int, default=S.N_BOOT)
+    ap.add_argument("--mode", choices=S.MODES, default="crossed")
     ap.add_argument("--rng_seed", type=int, default=0)
     ap.add_argument("--categories", default=",".join(ovis.CHOSEN))
     ap.add_argument("--lr", type=float, default=None)
@@ -120,6 +122,7 @@ def main():
     rng = np.random.default_rng(args.rng_seed)
 
     all_rows, all_rec, per_seed_rows, desc, pooled_reps, pooled_pt = [], [], [], {}, {}, {}
+    pooled_seed = {}
     exps = {}
     for cat in cats:
         d = ovis.data_name(cat)
@@ -137,7 +140,7 @@ def main():
                 per_seed_rows.append({"category": cat, "method": m, "seed": s, **{k: a[k] for k in keys}})
         fam = S.build_family(results, methods, metrics, load, "is_occluded")
         rows, rec, pt, gain = S.analyse("PR", fam, methods, metrics, COMPARISONS, args.n_boot, rng,
-                                        main="PRISM-SAM", zs="SAM1")
+                                        main="PRISM-SAM", zs="SAM1", mode=args.mode)
         for r in rows:
             r["cat"] = cat
             r["p_holm_cat"] = r.pop("p_holm")
@@ -146,40 +149,51 @@ def main():
         all_rows += rows
         all_rec += rec
         # pooled (equal weight over categories): rerun the bootstrap draws for this category
-        point, reps, _ = S.bootstrap(fam, methods, metrics, args.n_boot, rng)
+        point, reps, per_seed = S.bootstrap(fam, methods, metrics, args.n_boot, rng, mode=args.mode)
         for m in point:
             pooled_reps.setdefault(m, []).append(reps[m])
             pooled_pt.setdefault(m, []).append(point[m])
+            pooled_seed.setdefault(m, []).append(per_seed[m])
 
     for r, padj in zip(all_rows, S.holm([r["p"] for r in all_rows])):
         r["p_holm_table"] = float(padj)
+        r["verdict_cat"] = r.pop("verdict")                  # Holm within the category
+        r["verdict_table"] = R7.label({**r, "p_holm": r["p_holm_table"]})
 
     # pooled comparisons (descriptive, own Holm over the pooled rows)
     P = {m: np.mean(v, axis=0) for m, v in pooled_reps.items()}
     Ppt = {m: np.mean(v, axis=0) for m, v in pooled_pt.items()}
+    # per-seed pooled values: mean over categories at the same seed index (categories are
+    # different models and instances; the seed index only pairs methods within a category)
+    Pseed = {m: np.mean(v, axis=0) for m, v in pooled_seed.items()}
     pgain = sign * (Ppt["PRISM-SAM"] - Ppt["SAM1"])
+    hib = [m[3] for m in metrics]
     pooled = []
     for a, b in COMPARISONS:
         d_rep = P[a] - P[b]
+        d_seed = Pseed[a] - Pseed[b]
         for j, key in enumerate(keys):
-            r = d_rep[:, j]
-            lo, up = np.quantile(r, [0.025, 0.975])
-            p = min(1.0, 2 * min(np.mean(r <= 0), np.mean(r >= 0)))
-            pct = sorted([sign[j] * lo / pgain[j] * 100, sign[j] * up / pgain[j] * 100])
-            pooled.append({"a": a, "b": b, "metric": key, "delta": float(Ppt[a][j] - Ppt[b][j]),
-                           "lo": float(lo), "hi": float(up), "p": float(p),
+            c = R7.contrast(Ppt[a][j] - Ppt[b][j], d_rep[:, j], d_seed[:, j],
+                            margin=R7.DELTA_FRAC * abs(pgain[j]), higher_is_better=hib[j])
+            pct = sorted([sign[j] * c["lo"] / pgain[j] * 100, sign[j] * c["hi"] / pgain[j] * 100])
+            pooled.append({"a": a, "b": b, "metric": key, "higher_is_better": hib[j],
+                           "delta": float(Ppt[a][j] - Ppt[b][j]),
+                           **{k: v for k, v in c.items() if k != "est"},
                            "pct_gain_est": float(sign[j] * (Ppt[a][j] - Ppt[b][j]) / pgain[j] * 100),
                            "pct_gain_lo": float(pct[0]), "pct_gain_hi": float(pct[1])})
     for r, padj in zip(pooled, S.holm([r["p"] for r in pooled])):
         r["p_holm"] = float(padj)
+        r["verdict"] = R7.label(r)
     frac_pooled = {}
     den = sign * (P["PRISM-SAM"] - P["SAM1"])
     num = sign * (P["tok0"] - P["SAM1"])
+    den_s = sign * (Pseed["PRISM-SAM"] - Pseed["SAM1"])
+    num_s = sign * (Pseed["tok0"] - Pseed["SAM1"])
     for j, key in enumerate(keys):
-        f = (num[:, j] / den[:, j])
-        f = f[np.isfinite(f)]
-        frac_pooled[key] = (float(sign[j] * (Ppt["tok0"][j] - Ppt["SAM1"][j]) / pgain[j]),
-                            *[float(x) for x in np.quantile(f, [0.025, 0.975])])
+        est = float(sign[j] * (Ppt["tok0"][j] - Ppt["SAM1"][j]) / pgain[j])
+        with np.errstate(invalid="ignore", divide="ignore"):
+            c = R7.contrast(est, num[:, j] / den[:, j], num_s[:, j] / den_s[:, j])
+        frac_pooled[key] = (est, c["lo"], c["hi"])
 
     # ----------------------------------------------------------- write
     with open(os.path.join(out_dir, "tok0_ovis_per_seed.csv"), "w", newline="") as f:
@@ -187,7 +201,8 @@ def main():
         w.writeheader()
         w.writerows(per_seed_rows)
     with open(os.path.join(out_dir, "tok0_ovis.json"), "w") as f:
-        json.dump({"n_boot": args.n_boot, "rng_seed": args.rng_seed, "lr": lr, "experiments": exps,
+        json.dump({"n_boot": args.n_boot, "rng_seed": args.rng_seed, "mode": args.mode, "lr": lr,
+                   "experiments": exps,
                    "descriptive": desc, "comparisons": all_rows, "gain_recovered": all_rec,
                    "pooled": pooled, "pooled_frac_gain": frac_pooled}, f, indent=2)
 
@@ -203,7 +218,7 @@ def main():
     L = ["# tok0 on OVIS — readout-only adaptation vs PRISM-SAM vs SAM1", "",
          f"tok0 = nontwt-full-tok0 (readout only; encoder, TWT and every TWT input frozen), "
          f"OCHuman recipe (lr {lr:g}, 5000 steps, K=3), PRISM-SAM OVIS training sets. "
-         f"n_boot = {args.n_boot}. Holm over the whole table. ‡ = PRISM-SAM − SAM1 not significant "
+         f"n_boot = {args.n_boot}, mode = {args.mode}. Holm over the whole table. ‡ = PRISM-SAM − SAM1 not significant "
          "for this metric/category (ratio to its gain not interpretable).", "",
          "Sanity (tok0 TWT bit-identical to SAM1): " +
          "; ".join(f"{c} {sanity_line(c)}" for c in cats), "",
@@ -224,14 +239,16 @@ def main():
     for cat in cats:
         L.append(f"| {cat} | " + " | ".join(verdict(all_rows, cat, k) for k in KEY_METRICS) + " |")
     L += ["", "## Comparisons (Δ = first − second)", "",
-          "| category | comparison | metric | Δ [95% CI] | % PRISM-SAM gain [CI] | p | p_Holm table | seeds |",
-          "|---|---|---|---|---|---|---|---|"]
+          S.METHOD_NOTE, "",
+          "| category | comparison | metric | Δ [95% CI] | % PRISM-SAM gain [CI] | p_boot | p_t | p_Holm table | verdict (table) | seeds |",
+          "|---|---|---|---|---|---|---|---|---|---|"]
     for r in all_rows:
         star = " **" if r["p_holm_table"] < ALPHA else ""
         L.append(f"| {r['cat']} | {r['a']} − {r['b']} | {r['label']} | {S.fmt_num(r['delta'], r['metric'])} "
                  f"[{S.fmt_num(r['lo'], r['metric'])}, {S.fmt_num(r['hi'], r['metric'])}] | "
                  f"{r['pct_gain_est']:+.1f} [{r['pct_gain_lo']:+.1f}, {r['pct_gain_hi']:+.1f}] | "
-                 f"{r['p']:.3f} | {r['p_holm_table']:.3f}{star} | {r['seeds_won']}/{r['n_seeds']} |")
+                 f"{r['p_boot']:.4f} | {r['p_t']:.4f} | {r['p_holm_table']:.4f}{star} | {r['verdict_table']} | "
+                 f"{r['seeds_won']}/{r['n_seeds']} |")
     L += ["", "## Fraction of PRISM-SAM's gain recovered by tok0, (tok0 − SAM1) / (PRISM-SAM − SAM1)", "",
           "| category | " + " | ".join(labels[k] for k in keys) + " |", "|---|" + "---|" * len(keys)]
     for cat in cats:
@@ -243,16 +260,17 @@ def main():
     L.append("| **all 5 (equal weight)** | " + " | ".join(
         f"{frac_pooled[k][0]:.2f} [{frac_pooled[k][1]:.2f}, {frac_pooled[k][2]:.2f}]" for k in keys) + " |")
     L += ["", "## Pooled over the 5 categories (equal weight; Holm over these rows)", "",
-          "| comparison | metric | Δ [95% CI] | % PRISM-SAM gain [CI] | p_Holm |", "|---|---|---|---|---|"]
+          "| comparison | metric | Δ [95% CI] | % PRISM-SAM gain [CI] | p_Holm | verdict |", "|---|---|---|---|---|---|"]
     for r in pooled:
         star = " **" if r["p_holm"] < ALPHA else ""
         L.append(f"| {r['a']} − {r['b']} | {labels[r['metric']]} | {S.fmt_num(r['delta'], r['metric'])} "
                  f"[{S.fmt_num(r['lo'], r['metric'])}, {S.fmt_num(r['hi'], r['metric'])}] | "
                  f"{r['pct_gain_est']:+.1f} [{r['pct_gain_lo']:+.1f}, {r['pct_gain_hi']:+.1f}] | "
-                 f"{r['p_holm']:.3f}{star} |")
+                 f"{r['p_holm']:.4f}{star} | {r['verdict']} |")
     L += ["", "Reading rule: see the module docstring (pre-registered Dec 2). Turtle: 5 eval videos, "
-          "lowest occlusion incidence — lower confidence. Equivalence only from CI width, never from "
-          "p > 0.05."]
+          "lowest occlusion incidence — lower confidence. The pre-registered '≈' verdicts above read "
+          "'not significantly different' as ≈; under the Dec 4 rule a claim of equivalence needs the "
+          "'verdict' column = equivalent (90 % CI within ±δ)."]
     md = "\n".join(L) + "\n"
     with open(os.path.join(out_dir, "tok0_ovis.md"), "w") as f:
         f.write(md)

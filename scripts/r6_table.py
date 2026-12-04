@@ -90,7 +90,9 @@ def counts_per_instance(d, high_col, out_col):
     agg = g.groupby("instance_id").apply(lambda x: pd.Series({
         "nh": int(x["h"].sum()), "nho": int((x["h"] & x["o"]).sum()),
         "nl": int((~x["h"]).sum()), "nlo": int((~x["h"] & x["o"]).sum())}), include_groups=False)
-    return {k: agg[k].to_numpy(float) for k in ["nh", "nho", "nl", "nlo"]}
+    out = {k: agg[k].to_numpy(float) for k in ["nh", "nho", "nl", "nlo"]}
+    out["id"] = agg.index.to_numpy()                  # instance ids (crossed bootstrap)
+    return out
 
 
 def ratio(a, b):
@@ -251,8 +253,8 @@ def main():
          f"Seeds {seeds}. Unit: prompts with >= 1 remote component and A_enrich defined. "
          f"\"High\" A = A_enrich >= {thr:.3f} (median of SAM1, pooled over seeds; same threshold "
          f"for every model). Miss = >= 1 remote component not hit at IoU >= {r6.TAU} by the "
-         f"best-of-4 mask of that prompt. Mean ± std over seeds (ddof=1). CIs: paired "
-         f"hierarchical bootstrap (seeds, then instances), n_boot={args.n_boot}.", "",
+         f"best-of-4 mask of that prompt. Mean ± std over seeds (ddof=1). CIs: union of the "
+         f"crossed bootstrap (seeds + shared instance draw) and seed-level t CIs, n_boot={args.n_boot}.", "",
          "## P(miss | attention)", "",
          "| Model | n prompts / seed | frac A high | P(miss) | P(miss \\| A high) [CI] | "
          "P(miss \\| A low) [CI] | low − high [CI] |", "|---|---|---|---|---|---|---|"]

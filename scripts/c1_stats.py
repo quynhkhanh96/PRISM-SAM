@@ -1,9 +1,9 @@
 """
-Review 2, C1 statistics (R7 layer): paired hierarchical bootstrap on the
-per-instance files, same implementation as R9 (scripts/r9_stats.py: seeds ->
-instances, shared replicates, 95 % percentile CI, Holm within PR and within CE).
+Review 2, C1 statistics (R7 layer) on the per-instance files: shared engine
+prismsam/r7.py via scripts/r9_stats.py (crossed bootstrap + seed-level paired t,
+union CI, Holm within PR and within CE; --mode nested = pre-Dec-4 numbers).
 
-    python scripts/c1_stats.py [--n_boot 2000]
+    python scripts/c1_stats.py [--n_boot 10000] [--mode crossed|nested]
     -> <results_root>/analysis/C1/c1_stats.md, c1_stats.json
 
 Comparisons (a − b), all expressed as % of the main gain over SAM1
@@ -36,7 +36,8 @@ from prismsam import paths  # noqa: E402
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--n_boot", type=int, default=2000)
+    ap.add_argument("--n_boot", type=int, default=S.N_BOOT)
+    ap.add_argument("--mode", choices=S.MODES, default="crossed")
     ap.add_argument("--rng_seed", type=int, default=0)
     ap.add_argument("--no_ce", action="store_true")
     args = ap.parse_args()
@@ -57,33 +58,27 @@ def main():
     for name, metrics, loader, occ_col in fams:
         fam = S.build_family(results, methods, metrics, loader, occ_col)
         rows, rec, pt, g = S.analyse(name, fam, methods, metrics, COMPARISONS, args.n_boot, rng,
-                                     main="main", zs="SAM1")
+                                     main="main", zs="SAM1", mode=args.mode)
         all_rows += rows
         all_rec += rec
         points[name], gains[name] = pt, g
 
     with open(os.path.join(out_dir, "c1_stats.json"), "w") as f:
-        json.dump({"n_boot": args.n_boot, "rng_seed": args.rng_seed, "methods": dict(methods),
+        json.dump({"n_boot": args.n_boot, "rng_seed": args.rng_seed, "mode": args.mode,
+                   "methods": dict(methods),
                    "comparisons": COMPARISONS, "points": points, "main_gain": gains,
                    "comparisons_rows": all_rows, "gain_recovered": all_rec}, f, indent=2)
 
-    lines = ["# C1 — paired hierarchical bootstrap (seeds → instances)", "",
-             f"n_boot = {args.n_boot}, shared replicates across methods; Holm within PR and within CE. "
-             "'% gain' = Δ (and its 95 % CI) in units of the main gain over SAM1 (main − SAM1), "
-             "positive = first set better. Seeds = seeds where the first set is better.", "",
+    lines = [f"# C1 — R7 statistics (mode = {args.mode})", "",
+             f"n_boot = {args.n_boot}. '% gain' = Δ (and its CI) in units of the main gain over SAM1 "
+             "(main − SAM1), positive = first set better. Seeds = seeds where the first set is better.",
+             "", S.METHOD_NOTE, "",
              "Sets: a′ = single-component, SAM1 correct; b2 = multi-component, SAM1 correct; "
              "main = multi-component, SAM1 fails. Labels always full instance masks.", ""]
     for name, metrics, *_ in fams:
-        lines += [f"## {name}: comparisons", "",
-                  "| comparison | metric | Δ [95% CI] | % gain [CI] | p | p_Holm | seeds |",
-                  "|---|---|---|---|---|---|---|"]
+        lines += [f"## {name}: comparisons", ""] + S.TABLE_HEADER
         for r in [r for r in all_rows if r["family"] == name]:
-            star = " **" if r["p_holm"] < 0.05 else ""
-            lines.append(
-                f"| {r['a']} − {r['b']} | {r['label']} | {S.fmt_num(r['delta'], r['metric'])} "
-                f"[{S.fmt_num(r['lo'], r['metric'])}, {S.fmt_num(r['hi'], r['metric'])}] | "
-                f"{r['pct_gain_est']:+.1f} [{r['pct_gain_lo']:+.1f}, {r['pct_gain_hi']:+.1f}] | "
-                f"{r['p']:.3f} | {r['p_holm']:.3f}{star} | {r['seeds_won']}/{r['n_seeds']} |")
+            lines.append(S.table_line(r))
         lines += ["", f"## {name}: fraction of the main gain recovered, (set − SAM1) / (main − SAM1)", "",
                   "| metric | " + " | ".join(sets) + " |", "|---|" + "---|" * len(sets)]
         for key, label, *_ in metrics:

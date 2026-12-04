@@ -30,7 +30,7 @@ New columns (paired with SAM1 on the same instances and prompts):
              already predicted by the unadapted model's attention.
   ρ_Δ        Spearman(ΔA, ΔRPR): are instances whose attention moved more also
              the ones that improved more.
-CIs: paired hierarchical bootstrap (seeds, then instances), 95% percentile.
+CIs: prismsam.bootstrap, crossed mode (R7, Dec 4): union of crossed-bootstrap and seed-level t CIs.
 """
 
 import argparse
@@ -114,7 +114,8 @@ def tables_for_bootstrap(d_label):
     out = []
     for s, d in sorted(d_label.groupby("seed")):
         v = d[d["mean_enrichment"].notna()]
-        out.append({"E": v["mean_enrichment"].to_numpy(), "R": v["rpr"].to_numpy(),
+        out.append({"id": v["instance_id"].to_numpy(),
+                    "E": v["mean_enrichment"].to_numpy(), "R": v["rpr"].to_numpy(),
                     "E0": v["mean_enrichment_sam1"].to_numpy(), "R0": v["rpr_sam1"].to_numpy(),
                     "occ": (v["n_remote"] >= 1).to_numpy()})
     return out
@@ -178,7 +179,7 @@ def main():
         t = tables_for_bootstrap(dl)
         boots[label] = {k: hierarchical_bootstrap(t, f, n_boot=args.n_boot, rng_seed=i)
                         for i, (k, f) in enumerate(STATS.items())}
-        occ_t = [{"R": x["R"][x["occ"]], "R0": x["R0"][x["occ"]]} for x in t]
+        occ_t = [{"id": x["id"][x["occ"]], "R": x["R"][x["occ"]], "R0": x["R0"][x["occ"]]} for x in t]
         boots[label]["dRPR_occ"] = hierarchical_bootstrap(
             occ_t, lambda u: float(np.mean(u["R"] - u["R0"])), n_boot=args.n_boot, rng_seed=99)
     with open(os.path.join(out_dir, "r2_bootstrap.json"), "w") as f:
@@ -188,8 +189,8 @@ def main():
         return ps.loc[ps["label"] == label, key].tolist()
 
     L = ["# R2 — point-token attention enrichment across adaptation sites (OCHuman, PR prompts)", "",
-         f"Seeds {seeds}; mean ± std over seeds (ddof={args.ddof}). CIs: paired hierarchical "
-         f"bootstrap, n_boot={args.n_boot}, 95% percentile. Definitions in scripts/r2_table.py.", "",
+         f"Seeds {seeds}; mean ± std over seeds (ddof={args.ddof}). CIs: union of the crossed "
+         f"bootstrap (seeds + shared instance draw) and seed-level t CIs, n_boot={args.n_boot}. Definitions in scripts/r2_table.py.", "",
          "## Main table", "",
          "| Variant | A_enrich | RPR (occ.) | ρ(A, RPR) | worst-seed p | ΔA vs SAM1 [CI] | "
          "ΔRPR(occ) vs SAM1 [CI] | ρ_base [CI] | ρ_Δ [CI] |",
