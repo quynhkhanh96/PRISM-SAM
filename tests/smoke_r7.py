@@ -30,6 +30,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 SEEDS = [0, 1, 2, 3, 4]
+PRISM_SAM2 = "och__sam2-twt-lora__smoke"
 LRS = {"twt-lora": 1e-4, "twt-full": 3e-5, "nontwt-full": 3e-4, "nontwt-full-tok0": 3e-4,
        "nontwt-lora": 1e-4, "enc-lora": 1e-4, "tok": 1e-3}
 
@@ -60,7 +61,7 @@ def fake_ce(rng, ids, ncomp, shift):
     return recs
 
 
-def write_exp(results, exp, data, rng, shift, seed_sd, ids, inst_eff, occ, ncomp):
+def write_exp(results, exp, data, rng, shift, seed_sd, ids, inst_eff, occ, ncomp, ce_seeds=SEEDS):
     for s in SEEDS:
         d = os.path.join(results, exp, f"s{s}", "eval")
         os.makedirs(d, exist_ok=True)
@@ -68,6 +69,8 @@ def write_exp(results, exp, data, rng, shift, seed_sd, ids, inst_eff, occ, ncomp
         df.insert(0, "instance_id", ids)
         df = df.sample(frac=1, random_state=int(rng.integers(1 << 30)))       # shuffled order
         df.to_parquet(os.path.join(d, f"pr__{data}-test_s{s}.instances.parquet"), index=False)
+        if s not in ce_seeds:
+            continue
         with open(os.path.join(d, f"ce__{data}-test_s{s}.jsonl"), "w") as f:
             for r in fake_ce(rng, ids, ncomp, shift):
                 f.write(json.dumps(r) + "\n")
@@ -84,14 +87,15 @@ def experiments():
     from batch0_ovis import prism_exp_name
     from run_ovis_tok0 import exp_name as tok0_exp
     from prismsam.datasets import ovis
-    out = {("zs__sam1", "och")}
+    out = {("zs__sam1", "och"), ("zs__sam2.1-l", "och"), (PRISM_SAM2, "och")}
     out |= {(r9_exp(N), "och") for N in NS}
     out |= {(c1_exp(s), "och") for s, _ in SETS}
     out |= {(e, "och") for _, e, *_ in rows_spec(LRS)}
     out |= {(e, "och") for _, e in r3_spec()}
     for c in ovis.CHOSEN:
         dn = ovis.data_name(c)
-        out |= {("zs__sam1", dn), (prism_exp_name(c), dn), (tok0_exp(c, LRS["nontwt-full-tok0"]), dn)}
+        out |= {("zs__sam1", dn), ("zs__sam2.1-l", dn), (prism_exp_name(c), dn),
+                (tok0_exp(c, LRS["nontwt-full-tok0"]), dn)}
     return sorted(out)
 
 
@@ -108,7 +112,7 @@ def build_tree(root):
         ids, eff, occ, ncomp = data_inst[data]
         shift = 0.0 if exp.startswith("zs__") else 0.05 + 0.01 * (sum(map(ord, exp)) % 5)
         write_exp(results, exp, data, rng, shift, 0.0 if exp.startswith("zs__") else 0.01,
-                  ids, eff, occ, ncomp)
+                  ids, eff, occ, ncomp, ce_seeds=[0] if exp == "zs__sam2.1-l" else SEEDS)
     os.makedirs(os.path.join(root, "analysis", "R1"), exist_ok=True)
     with open(os.path.join(root, "analysis", "R1", "lr_sweep_s10.json"), "w") as f:
         json.dump({"selected": LRS}, f)
@@ -199,12 +203,21 @@ def main():
         print("PASS regression: --mode nested reproduces the old r9_stats.py exactly "
               f"({len(o['comparisons_rows'])} rows)")
 
-    for script in ["scripts/r9_stats.py", "scripts/c1_stats.py", "scripts/r1_stats.py",
-                   "scripts/r3_stats.py", "scripts/ovis_tok0_table.py"]:
-        out = run(script, pyaml, "--n_boot", "300")
+    for script, extra in [("scripts/r9_stats.py", ()), ("scripts/c1_stats.py", ()),
+                          ("scripts/r1_stats.py", ()), ("scripts/r3_stats.py", ()),
+                          ("scripts/ovis_tok0_table.py", ()),
+                          ("scripts/main_stats.py", ("--prism_sam2", PRISM_SAM2))]:
+        out = run(script, pyaml, "--n_boot", "300", *extra)
         print(f"PASS {script} (crossed): {len(out.splitlines())} report lines")
     with open(os.path.join(root, "analysis", "R1", "r1_stats.json")) as f:
         rows = json.load(f)["comparisons_rows"]
+    with open(os.path.join(root, "analysis", "R7", "main_stats.json")) as f:
+        ms = json.load(f)
+    assert not ms["missing"], ms["missing"]
+    assert set(ms["tables"]) == {"T1", "T2-head", "T2-full", "T3", "T4", "T4-gap"}
+    assert len(ms["tables"]["T2-head"]) == 5 and len(ms["tables"]["T2-full"]) == 70
+    assert ms["reused_s0"] == ["zs__sam2.1-l"]
+    print("PASS main_stats tables:", {k: len(v) for k, v in ms["tables"].items()})
     ni = [r for r in rows if r["claim"] == "noninferior"]
     assert ni and all(r["verdict"] in ("non-inferior", "non-inferiority not shown") for r in ni)
     print("PASS R1 non-inferiority rows:", len(ni))

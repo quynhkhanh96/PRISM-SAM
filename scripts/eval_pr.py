@@ -17,7 +17,10 @@ Three ways to specify the model (exactly one):
         --test_file <legacy_och_dir>/benchmark_data/ochuman_test_seed0.json --test_seed 0 \
         --out_dir <results>/<canonical_name>/s0/eval
 
-  Zero-shot baseline (folder with config.json whose adapt is null, e.g. zs__sam1):
+  PRISM-SAM2 legacy checkpoint: same, plus --backbone sam2.1 (full state_dict of
+  train_sam2.py, LoRA sites of lora_compat.inject_lora = legacy_adapt_cfg('lora')).
+
+  Zero-shot baseline (folder with config.json whose adapt is null, e.g. zs__sam1, zs__sam2.1-l):
     python scripts/eval_pr.py --exp_dir <results>/zs__sam1 --test_seed 0
   or ad hoc:  --zs sam1 --test_seed 0 --method zs__sam1 --out_dir ...
 
@@ -43,10 +46,9 @@ from prismsam import paths  # noqa: E402
 from prismsam.config import test_path  # noqa: E402
 from prismsam.datasets import TestAdapter  # noqa: E402
 from prismsam.metrics import pr_instance_values  # noqa: E402
-from prismsam.models import build_model, load_finetuned, legacy_adapt_cfg  # noqa: E402
+from prismsam.models import build_model, load_finetuned, legacy_adapt_cfg, make_predictor  # noqa: E402
 from prismsam.records import PRWriter  # noqa: E402
 from prismsam.utils import read_image  # noqa: E402
-from segment_anything.predictor import SamPredictor  # noqa: E402
 
 TAU_REMOTE = 0.5
 MIN_COMPONENT_AREA = 150
@@ -75,7 +77,7 @@ def get_args():
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--exp_dir")
     src.add_argument("--legacy_ckpt")
-    src.add_argument("--zs", choices=["sam1"])
+    src.add_argument("--zs", choices=["sam1", "sam2.1-l"])
     p.add_argument("--data", default=None,
                    help="och | ovis-{category}; default: config 'data' (trained runs), else och")
     p.add_argument("--train_seed", type=int, default=-1)
@@ -85,7 +87,9 @@ def get_args():
     p.add_argument("--bench", default=None, help="default: {data}-test_s{test_seed}")
     p.add_argument("--out_dir", default=None)
     p.add_argument("--method", default=None)
-    p.add_argument("--model_type", default="vit_l")
+    p.add_argument("--backbone", choices=["sam1", "sam2.1"], default="sam1",
+                   help="--legacy_ckpt only (PRISM-SAM2: sam2.1)")
+    p.add_argument("--model_type", default=None, help="default: vit_l (sam1) / hiera_l (sam2.1)")
     p.add_argument("--device", default="cuda")
     # legacy-only
     p.add_argument("--legacy_mode", choices=["lora", "full_decoder"], default="lora")
@@ -117,12 +121,16 @@ def resolve(args):
     if args.legacy_ckpt:
         if args.train_seed < 0:
             raise ValueError("--train_seed is required with --legacy_ckpt")
-        cfg = {"backbone": "sam1", "model_type": args.model_type,
+        cfg = {"backbone": args.backbone,
+               "model_type": args.model_type or ("hiera_l" if args.backbone == "sam2.1" else "vit_l"),
                "adapt": legacy_adapt_cfg(args.legacy_mode, args.scope, args.proj,
                                          args.rank, args.alpha)}
         return cfg, args.legacy_ckpt, args.method, args.out_dir
     args.train_seed = -1
-    cfg = {"backbone": "sam1", "model_type": args.model_type, "adapt": None}
+    if args.zs == "sam2.1-l":
+        cfg = {"backbone": "sam2.1", "model_type": "hiera_l", "adapt": None}
+    else:
+        cfg = {"backbone": "sam1", "model_type": args.model_type or "vit_l", "adapt": None}
     return cfg, None, args.method, args.out_dir
 
 
@@ -145,10 +153,10 @@ def main():
         args.test_file = test_path(data, args.test_seed)
     bench = args.bench or f"{data}-test_s{args.test_seed}"
 
-    model = build_model(cfg, sam_checkpoint=paths.sam1_checkpoint(cfg.get("model_type", "vit_l")))
+    model = build_model(cfg, sam_checkpoint=paths.checkpoint_for(cfg))
     ckpt_kind = load_finetuned(model, ckpt) if ckpt else "zero-shot"
     model.to(args.device).eval()
-    predictor = SamPredictor(model)
+    predictor = make_predictor(model, cfg.get("backbone", "sam1"))
     print(f"[eval_pr] method={method} ckpt={ckpt} ({ckpt_kind}) bench={bench}")
 
     ad = TestAdapter(data)

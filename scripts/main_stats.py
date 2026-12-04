@@ -2,7 +2,7 @@
 R7 statistics for the MAIN tables (families declared here, before reading results).
 
     python scripts/main_stats.py [--n_boot 10000] [--mode crossed|nested]
-           [--sam2l zs__sam2.1-l] [--prism_sam2 <exp_name>]
+           [--sam2l zs__sam2.1-l] [--prism_sam2 <exp_name>]   (defaults: batch0_sam2.py names)
     -> <results_root>/analysis/R7/main_stats.md, main_stats.json
 
 Families (Holm within each):
@@ -18,8 +18,8 @@ Families (Holm within each):
           gap-closing ratio (PRISM-SAM − SAM1) / (SAM2.1-L − SAM1) on click-1 success
           (descriptive CI, not Holm-corrected; the headline ~88–91 % number).
 
-A table whose files are missing is skipped and listed under "Missing" (e.g. SAM2.1-L and
-PRISM-SAM2 need a per-instance dump; SAM2 is not wired in prismsam/models.py yet).
+A method whose files are missing is skipped and listed under "Missing"; the family is then
+marked partial. SAM2.1-L and PRISM-SAM2 files come from scripts/batch0_sam2.py.
 
 CE of zero-shot models is deterministic (the click sequence ignores the eval prompts): if
 s{s} has no CE file but s0 has, s0 is reused for every seed (stated in the report).
@@ -37,6 +37,7 @@ sys.path.insert(0, os.path.join(REPO, "scripts"))
 import numpy as np  # noqa: E402
 
 from batch0_ovis import prism_exp_name  # noqa: E402
+from batch0_sam2 import PRISM_SAM2, ZS as SAM2L  # noqa: E402
 from r1_table import MAIN  # noqa: E402
 from prismsam import paths  # noqa: E402
 from prismsam import r7 as R7  # noqa: E402
@@ -107,8 +108,8 @@ def main():
     ap.add_argument("--n_boot", type=int, default=R7.N_BOOT)
     ap.add_argument("--mode", choices=R7.MODES, default="crossed")
     ap.add_argument("--rng_seed", type=int, default=0)
-    ap.add_argument("--sam2l", default="zs__sam2.1-l", help="exp name of SAM2.1-L zero-shot")
-    ap.add_argument("--prism_sam2", default=None, help="exp name of PRISM-SAM2 (T3 skipped if absent)")
+    ap.add_argument("--sam2l", default=SAM2L, help="exp name of SAM2.1-L zero-shot")
+    ap.add_argument("--prism_sam2", default=PRISM_SAM2, help="exp name of PRISM-SAM2")
     args = ap.parse_args()
 
     R = paths.get("results_root")

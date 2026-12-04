@@ -1,5 +1,7 @@
 """
-Click-efficiency (CE / NoC) evaluation on OCHuman, any SAM1 variant.
+Click-efficiency (CE / NoC) evaluation on OCHuman, any SAM1 variant or SAM2.1-L
+(backbone from config.json; SAM2 prediction = eval_sam2_noc.py::make_sam2_pred_fn, which
+is the same call as the SAM1 one below: multimask_output=True, list(masks)).
 
     python scripts/eval_ce.py --exp_dir <results>/<exp_name> --train_seed 0 --test_seed 0
     python scripts/eval_ce.py --exp_dir <results>/zs__sam1 --test_seed 0
@@ -37,9 +39,8 @@ from prismsam.clicker import run_click_loop, click_to_xy_label  # noqa: E402
 from prismsam.config import test_path  # noqa: E402
 from prismsam.datasets import och  # noqa: E402
 from prismsam.metrics import remote_part_recall, decompose_components  # noqa: E402
-from prismsam.models import build_model, load_finetuned  # noqa: E402
+from prismsam.models import build_model, load_finetuned, make_predictor  # noqa: E402
 from prismsam.utils import read_image  # noqa: E402
-from segment_anything.predictor import SamPredictor  # noqa: E402
 
 TAU_REMOTE = 0.5
 MIN_COMPONENT_AREA = 150
@@ -89,10 +90,10 @@ def main():
     stem = os.path.join(out_dir, f"ce__och-test_s{args.test_seed}")
     test_file = args.test_file or test_path(och.DATASET, args.test_seed)
 
-    model = build_model(cfg, sam_checkpoint=paths.sam1_checkpoint(cfg.get("model_type", "vit_l")))
+    model = build_model(cfg, sam_checkpoint=paths.checkpoint_for(cfg))
     ckpt_kind = load_finetuned(model, ckpt) if ckpt else "zero-shot"
     model.to(args.device).eval()
-    predictor = SamPredictor(model)
+    predictor = make_predictor(model, cfg.get("backbone", "sam1"))
     pred_fn = make_pred_fn(predictor)
     print(f"[eval_ce] method={method} ckpt={ckpt} ({ckpt_kind}) test={test_file}")
 
@@ -143,6 +144,9 @@ def main():
     s = summary["summary"]
     for lab in ("full", "occluded"):
         c1, noc = s[lab]["click1"], s[lab]["noc"]
+        if c1 is None:                      # empty subset (e.g. --limit without occluded instances)
+            print(f"[{lab}] n=0")
+            continue
         print(f"[{lab}] n={c1['n']}  click1 IoU>=0.9: {c1['pct_iou_hit_on_click1']:.2f}%  "
               f"RPR=1: {c1['pct_rpr_hit_on_click1']:.2f}%  | NoC@90 reached-mean "
               f"{noc['noc_at_iou_target']['mean']}  censored {noc['noc_at_iou_target']['pct_censored']:.1f}%")
