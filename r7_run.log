@@ -1,0 +1,39 @@
+results_root = /data/khanhdtq/prism-sam-rev1
+backed up R9
+backed up C1
+backed up tok0_ovis
+backed up R3
+backed up R2
+backed up R6
+R9/r9_stats.json: n_boot 2000 rng_seed 0
+C1/c1_stats.json: n_boot 2000 rng_seed 0
+tok0_ovis/tok0_ovis.json: n_boot 2000 rng_seed 0
+null rejection rate (nominal 0.05; nested = old bootstrap alone): {'seed-dominated': {'crossed': 0.041666666666666664, 'nested': 0.09166666666666666}, 'instance-dominated': {'crossed': 0.025, 'nested': 0.125}}
+PASS engine checks
+fake tree: /tmp/r7smoke_8fgmt4oy
+PASS regression: --mode nested reproduces the old r9_stats.py exactly (50 rows)
+PASS scripts/r9_stats.py (crossed): 88 report lines
+PASS scripts/c1_stats.py (crossed): 70 report lines
+PASS scripts/r1_stats.py (crossed): 117 report lines
+PASS scripts/r3_stats.py (crossed): 87 report lines
+PASS scripts/ovis_tok0_table.py (crossed): 187 report lines
+PASS R1 non-inferiority rows: 15
+OK: 50 rows identical (delta, CI, bootstrap p)
+OK: 30 rows identical (delta, CI, bootstrap p)
+OK: 105 rows identical (delta, CI, bootstrap p)
+LEGACY CHECK PASSED
+R9 done
+C1 done
+tok0-OVIS done
+R1 done
+R3 done
+/home/thi-quynh-khanh.dinh/PRISM-SAM/prismsam/bootstrap.py:111: RuntimeWarning: All-NaN axis encountered
+  out.update(lo=float(np.nanmin([b_lo, t_lo])), hi=float(np.nanmax([b_hi, t_hi])),
+/home/thi-quynh-khanh.dinh/PRISM-SAM/prismsam/bootstrap.py:113: RuntimeWarning: All-NaN axis encountered
+  p_boot=p_boot, p_t=p_t, p=float(np.nanmax([p_boot, p_t])),
+R2 done
+R6 done
+
+
+
+ALL DONE. Send me: /data/khanhdtq/prism-sam-rev1/analysis/r7_reports_20261204.zip

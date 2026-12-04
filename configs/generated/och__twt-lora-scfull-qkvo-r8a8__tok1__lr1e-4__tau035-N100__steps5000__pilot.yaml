@@ -1,0 +1,11 @@
+data: och
+backbone: sam1
+model_type: vit_l
+variant: twt-lora
+train:
+  lr: 0.0001
+  total_steps: 5000
+benchmark:
+  tau: 0.35
+  N: 100
+exp_name: och__twt-lora-scfull-qkvo-r8a8__tok1__lr1e-4__tau035-N100__steps5000__pilot

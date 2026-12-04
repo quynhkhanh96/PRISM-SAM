@@ -1,0 +1,10 @@
+data: och
+backbone: sam1
+model_type: vit_l
+variant: enc-lora
+train:
+  lr: 3.0e-05
+  total_steps: 5000
+benchmark:
+  tau: 0.35
+  N: 100

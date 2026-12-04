@@ -1,0 +1,11 @@
+data: ovis-cat
+backbone: sam1
+model_type: vit_l
+variant: nontwt-full-tok0
+train:
+  lr: 0.0003
+  total_steps: 5000
+benchmark:
+  tau: 0.5
+  mine_area: 150
+  N: 100

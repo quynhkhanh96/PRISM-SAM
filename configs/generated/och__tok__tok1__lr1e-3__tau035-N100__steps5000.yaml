@@ -1,0 +1,10 @@
+data: och
+backbone: sam1
+model_type: vit_l
+variant: tok
+train:
+  lr: 0.001
+  total_steps: 5000
+benchmark:
+  tau: 0.35
+  N: 100
